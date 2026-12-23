@@ -12,8 +12,10 @@ import math
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
@@ -473,6 +475,87 @@ class JointMonitor:
         self.recorder.stop()
 
 
+def _find_monitor_bridge(explicit=None):
+    if explicit is not None:
+        path = Path(explicit).expanduser().resolve()
+        if not path.is_file():
+            raise SystemExit(f"Monitor bridge not found: {path}")
+        return path
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (root / "build/t1_monitor_bridge", root / "bin/t1_monitor_bridge"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _dispatch_bridge_message(monitor, packet):
+    kind = packet.get("t")
+    if kind == "state":
+        imu = packet["imu"]
+        motors = [SimpleNamespace(q=m[0], dq=m[1], tau_est=m[2], temperature=m[3])
+                  for m in packet["m"]]
+        msg = SimpleNamespace(
+            motor_state_serial=motors,
+            imu_state=SimpleNamespace(rpy=imu["rpy"], gyro=imu["gyro"], acc=imu["acc"]),
+        )
+        monitor.on_state(msg)
+    elif kind in ("cmd", "target", "dry_target", "enable"):
+        cmds = [SimpleNamespace(q=m[0], dq=m[1], kp=m[2], kd=m[3], tau=m[4], mode=m[5])
+                for m in packet["m"]]
+        msg = SimpleNamespace(motor_cmd=cmds)
+        if kind == "cmd":
+            monitor.on_command(msg)
+        elif kind == "target":
+            monitor.on_target(msg)
+        elif kind == "dry_target":
+            monitor.on_dry_target(msg)
+        elif kind == "enable":
+            monitor.on_enable(msg)
+
+
+def _run_cpp_bridge(monitor, bridge_path, domain, interface, rate):
+    root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    if not env.get("BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE"):
+        profile = root / "fastdds_profile.xml"
+        if profile.is_file():
+            env["BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE"] = str(profile)
+    process = subprocess.Popen(
+        [str(bridge_path), "--domain", str(domain), "--interface", interface,
+         "--rate", str(max(rate, 50.0))],
+        stdout=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+    try:
+        monitor.start()
+        print(f"Waiting for Booster T1 23DOF DDS data via {bridge_path.name} "
+              f"(rt/low_state, domain={domain}, interface={interface}). Ctrl+C to exit.", flush=True)
+        for line in process.stdout:
+            line = line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                packet = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            _dispatch_bridge_message(monitor, packet)
+        code = process.wait()
+        if code not in (0, -2, -15):
+            raise SystemExit(f"{bridge_path.name} exited with code {code}")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Booster T1 23DOF standalone web joint monitor")
     parser.add_argument("--domain", type=int, default=1)
@@ -485,20 +568,38 @@ def main():
                         help="CSV directory (default: ~/logs)")
     parser.add_argument("--preview-port", type=int, default=os.environ.get("T1_DEPTH_PREVIEW_PORT", "9871"),
                         help="Loopback UDP depth preview port (default: 9871; 0 disables)")
+    parser.add_argument("--bridge", type=Path,
+                        help="Path to t1_monitor_bridge C++ binary (auto-detected by default)")
+    parser.add_argument("--backend", choices=("auto", "cpp", "python"), default="auto",
+                        help="DDS subscriber backend (default: auto, prefers t1_monitor_bridge)")
     args = parser.parse_args()
     if args.domain < 0 or not 1 <= args.port <= 65535 or not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("domain must be nonnegative; rate must be positive; port must be 1..65535")
     if not 0 <= args.preview_port <= 65535:
         parser.error("preview-port must be 0..65535")
 
+    monitor = JointMonitor(args.host, args.port, args.rate, args.record_dir, args.preview_port)
+    bridge = None if args.backend == "python" else _find_monitor_bridge(args.bridge)
+    if args.backend == "cpp" and bridge is None:
+        monitor.close()
+        raise SystemExit("Missing t1_monitor_bridge. Build it with: cmake --build build --target t1_monitor_bridge")
+
+    if bridge is not None:
+        try:
+            _run_cpp_bridge(monitor, bridge, args.domain, args.interface, args.rate)
+        finally:
+            monitor.close()
+        return
+
     try:
         import booster_robotics_sdk_python as booster_sdk
     except ImportError as error:
+        monitor.close()
         raise SystemExit(
-            "Missing booster_robotics_sdk_python. Install it with: pip install booster_robotics_sdk_python"
+            "Neither t1_monitor_bridge nor booster_robotics_sdk_python was found. "
+            "Build t1_monitor_bridge (cmake --build build) or install booster_robotics_sdk_python."
         ) from error
 
-    monitor = JointMonitor(args.host, args.port, args.rate, args.record_dir, args.preview_port)
     subscribers = []
     try:
         booster_sdk.ChannelFactory.Instance().Init(args.domain, args.interface)

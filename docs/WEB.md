@@ -5,13 +5,9 @@
 
 ## 运行依赖
 
-C++ 控制程序不依赖 Python。网页监控需要 Python 3.10+、NumPy、OpenCV headless，以及 Booster 官方 Python SDK：
+C++ 控制程序不依赖 Python。网页监控默认通过内置的只读 C++ 转发进程 `t1_monitor_bridge` 订阅 Booster FastDDS，**无需安装 `booster_robotics_sdk_python`**；仅需 Python 3.10+（深度预览额外需要 NumPy 与 OpenCV headless）。如未编译 `t1_monitor_bridge`，也会自动回退尝试 `booster_robotics_sdk_python`。
 
-```bash
-pip install booster_robotics_sdk_python
-```
-
-同时确保设置 `BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE`（通过 `./t1 monitor` 启动时会自动加载仓库根目录的 `fastdds_profile.xml`）。
+同时确保设置 `BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE`（通过 `./t1 monitor` 或 `joint_monitor.py` 启动时会自动加载仓库根目录的 `fastdds_profile.xml`）。
 
 ## 启动方式
 

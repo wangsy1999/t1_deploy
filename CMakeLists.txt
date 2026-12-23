@@ -127,6 +127,12 @@ if(UNIX AND NOT APPLE)
 endif()
 install(TARGETS t1_dwaq RUNTIME DESTINATION bin)
 
+add_executable(t1_monitor_bridge
+    "${REPOSITORY_ROOT}/apps/monitor/src/monitor_bridge.cpp")
+target_include_directories(t1_monitor_bridge PRIVATE "${COMMON_INCLUDE}")
+target_link_libraries(t1_monitor_bridge PRIVATE booster_sdk)
+install(TARGETS t1_monitor_bridge RUNTIME DESTINATION bin)
+
 install(FILES "${REPOSITORY_ROOT}/fastdds_profile.xml" DESTINATION .)
 install(FILES "${REPOSITORY_ROOT}/apps/realsense/realsense_web.py" "${REPOSITORY_ROOT}/apps/realsense/requirements.txt" DESTINATION apps/realsense)
 install(FILES "${REPOSITORY_ROOT}/apps/realsense/static/realsense.html" DESTINATION apps/realsense/static)

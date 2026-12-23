@@ -1,4 +1,5 @@
-booster_robotics_sdk_python
+# DDS subscription is provided by the built-in C++ t1_monitor_bridge binary
+# (optional fallback: booster_robotics_sdk_python).
 numpy>=1.21,<3
 
 # Policy camera preview processing (never opens a camera).
