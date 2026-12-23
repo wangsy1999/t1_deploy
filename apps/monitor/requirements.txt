@@ -1,0 +1,5 @@
+booster_robotics_sdk_python
+numpy>=1.21,<3
+
+# Policy camera preview processing (never opens a camera).
+opencv-python-headless>=4.5,<5

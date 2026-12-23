@@ -1,0 +1,16 @@
+/build/
+/install/
+/dist/
+*.log
+__pycache__/
+*.py[cod]
+.python-deps/
+.venv/
+*.pid
+/deployment-backups/
+/diagnostics/
+/.deps/
+/.deploy-cache/
+/build-sdk/
+/logs/
+MUJOCO_LOG.TXT

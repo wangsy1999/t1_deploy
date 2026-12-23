@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Source checkout and installed package entry point for Booster T1 23DOF.
+# Never enters control mode without an explicit run command.
+set -euo pipefail
+package_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$package_dir/CMakeLists.txt" ]]; then
+    controller="$package_dir/build/t1_dwaq"
+else
+    controller="$package_dir/bin/t1_dwaq"
+fi
+config="$package_dir/apps/dwaq/config/t1_locomotion.json"
+if [[ -z "${BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE:-}" && -f "$package_dir/fastdds_profile.xml" ]]; then
+    export BOOSTER_FASTRTPS_DEFAULT_PROFILES_FILE="$package_dir/fastdds_profile.xml"
+fi
+usage() {
+    cat <<'HELP'
+Usage:
+  ./t1 supermimic sim [options]       Booster MuJoCo controller (DWaQ + SuperMimic)
+  ./t1 supermimic list|preview|check  List, preview or check SuperMimic motions
+  ./t1 height_map check|sim|help      C++ height-map policy, simulation only
+  ./t1 depth_recovery check|sim|real|reconstruct|help  Depth recovery policy and standalone preview
+  ./t1 reset sim|real [ROBOT_INTERFACE] [options]
+                                    Reset-only mode without loading an ONNX policy
+  ./t1 dwaq|parkour|hybrid|world_model check [options]   Offline ONNX inference, no DDS
+  ./t1 dwaq|parkour|hybrid|world_model sim [options]     Simulation controller (start booster_mujoco separately)
+  ./t1 dwaq|parkour|hybrid|world_model real ROBOT_INTERFACE [options]
+                                    Hardware control, Booster remote by default
+  ./t1 dwaq|parkour|hybrid|world_model help             Show usage
+
+Options: --config JSON; sim also accepts --domain 1 --interface lo.
+Model paths, reset_seconds and hardware limits are configured in each program's JSON.
+Parkour/Hybrid/World-model real open RealSense directly in C++; no camera transport parameters.
+The same commands work in the source checkout and installed package.
+DWaQ shortcuts:
+  ./t1 check                         Offline ONNX inference, no DDS
+  ./t1 interfaces                    Show local network interfaces
+  ./t1 monitor INTERFACE [HOST] [PORT] Start the read-only web monitor (booster_robotics_sdk_python needed)
+  ./t1 realsense [options]           Standalone RGB/depth web preview (stop before hardware control)
+  ./t1 parkour check|sim|real ...    Dual-network parkour inference (separate executable)
+  ./t1 joystick [DEVICE]             Read-only F710 input check, no DDS
+  ./t1 read-only ROBOT_INTERFACE     Subscribe to rt/low_state, no commands or mode switch
+  ./t1 run ROBOT_INTERFACE           Hardware control, Booster remote by default
+
+Example interface: eth0 (use the actual onboard interface, never lo).
+run starts in dry run: X -> wait -> A previews targets without actuator commands.
+Start enables real output (switches Booster mode to kCustom) and clears preview; then X -> wait -> A is required again.
+Default model/config are loaded from this package, not the build machine.
+HELP
+}
+if (($# == 0)); then usage; exit 0; fi
+if [[ "$1" == dwaq ]]; then
+    shift
+    if (($# == 0)); then usage; exit 0; fi
+fi
+mode="$1"; shift
+if [[ "$mode" == help || "$mode" == --help ]]; then usage; exit 0; fi
+if [[ "$mode" == interfaces ]]; then
+    (($# == 0)) || { usage >&2; exit 2; }
+    uname -m
+    ip -br address
+    exit 0
+fi
+export LD_LIBRARY_PATH="$package_dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+if [[ "$mode" == supermimic ]]; then
+    mimic_python="${T1_SUPERMIMIC_PYTHON:-$HOME/miniconda3/envs/instinctlab/bin/python}"
+    if [[ ! -x "$mimic_python" && -z "${T1_SUPERMIMIC_PYTHON:-}" ]]; then mimic_python=python3; fi
+    case "${1:-help}" in
+        sim)
+            shift
+            if [[ "${1:-}" == --help ]]; then exec "$controller" --sim --help; fi
+            exec "$mimic_python" "$package_dir/apps/supermimic/control.py" \
+                "$controller" --sim --domain 1 --interface lo --config "$config" "$@"
+            ;;
+        help|--help|-h)
+            cat <<'HELP'
+Usage:
+  ./t1 supermimic sim [options]           DWaQ controller for Booster MuJoCo
+  ./t1 supermimic list                    List available motions
+  ./t1 supermimic preview|check [MOTION]  Standalone viewer or headless check
+
+Start booster_mujoco in the same DDS domain.
+In the controller terminal: 9, P, wait for reset, R, then F to play a motion.
+HELP
+            exit 0
+            ;;
+        *)
+            exec "$mimic_python" "$package_dir/apps/supermimic/play.py" "$@"
+            ;;
+    esac
+fi
+if [[ "$mode" == reset ]]; then
+    [[ -x "$controller" ]] || { echo "Missing executable: $controller" >&2; exit 1; }
+    sub="${1:-sim}"
+    if (($# > 0)); then shift; fi
+    case "$sub" in
+        sim)
+            exec "$controller" --sim --reset-only --domain 1 --interface lo --config "$config" "$@"
+            ;;
+        real|run)
+            (($# >= 1)) || { usage >&2; exit 2; }
+            robot_interface="$1"; shift
+            [[ -n "$robot_interface" && "$robot_interface" != lo && "$robot_interface" != -* && "$robot_interface" != */* ]] || {
+                echo 'Specify the actual non-loopback robot network interface.' >&2; exit 2;
+            }
+            [[ -d "/sys/class/net/$robot_interface" ]] || { echo "No such interface: $robot_interface" >&2; exit 2; }
+            exec "$controller" --hardware --reset-only --interface "$robot_interface" --domain 0 --config "$config" "$@"
+            ;;
+        help|--help|-h)
+            echo 'Usage: ./t1 reset sim [options] | ./t1 reset real ROBOT_INTERFACE [options]'
+            exit 0
+            ;;
+        *) usage >&2; exit 2 ;;
+    esac
+fi
+if [[ "$mode" == monitor ]]; then
+    if [[ -x "$package_dir/monitor" ]]; then exec "$package_dir/monitor" "$@"; fi
+    exec bash "$package_dir/apps/monitor/monitor.sh" "$@"
+fi
+if [[ "$mode" == realsense || "$mode" == parkour || "$mode" == hybrid || "$mode" == world_model || "$mode" == depth_recovery || "$mode" == height_map ]]; then
+    if [[ -x "$package_dir/$mode" ]]; then exec "$package_dir/$mode" "$@"; fi
+    exec bash "$package_dir/apps/$mode/$mode.sh" "$@"
+fi
+[[ -x "$controller" ]] || { echo "Missing executable: $controller" >&2; exit 1; }
+case "$mode" in
+    check)
+        exec "$controller" --check-policy --config "$config" "$@"
+        ;;
+    sim)
+        exec "$controller" --sim --domain 1 --interface lo --config "$config" "$@"
+        ;;
+    joystick)
+        (($# <= 1)) || { usage >&2; exit 2; }
+        exec "$controller" --check-joystick --joystick "${1:-/dev/input/js0}"
+        ;;
+    read-only|run|real)
+        (($# >= 1)) || { usage >&2; exit 2; }
+        robot_interface="$1"; shift
+        [[ -n "$robot_interface" && "$robot_interface" != lo && "$robot_interface" != -* && "$robot_interface" != */* ]] || {
+            echo 'Specify the actual non-loopback robot network interface.' >&2; exit 2;
+        }
+        [[ -d "/sys/class/net/$robot_interface" ]] || { echo "No such interface: $robot_interface" >&2; exit 2; }
+        if [[ "$mode" == read-only ]]; then
+            exec "$controller" --hardware-read-only --interface "$robot_interface" --domain 0 --config "$config" "$@"
+        fi
+        if [[ "${1:-}" == remote ]]; then
+            echo 'The remote argument was removed; hardware uses the Booster remote by default.' >&2
+            exit 2
+        fi
+        exec "$controller" --hardware --interface "$robot_interface" --domain 0 --config "$config" "$@"
+        ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Booster T1 · 关节实时监控</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui,sans-serif;color:#dce5f1;background:#0b111b}
+*{box-sizing:border-box}body{margin:0;padding:28px;max-width:1600px;margin-inline:auto}
+header{display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}h1{font-size:25px;margin:0 0 6px;letter-spacing:.02em}p{color:#91a0b5;margin:0;line-height:1.7}
+.status{padding:9px 15px;border:1px solid #354257;border-radius:30px;color:#a6b5c9}.live{color:#6ee7b7;border-color:#326253}.bad{color:#fbbf75;border-color:#85613b}
+.stats{display:flex;gap:30px;margin:24px 0;padding:18px 22px;background:#131d2b;border:1px solid #25334a;border-radius:12px}.stats span{color:#91a0b5}.stats b{display:block;margin-top:5px;font-size:22px;color:#eef4ff;font-variant-numeric:tabular-nums}
+.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:20px}.panel{background:#111b29;border:1px solid #25334a;border-radius:12px;overflow:hidden}
+.toolbar{display:flex;gap:10px;padding:16px;align-items:center;flex-wrap:wrap}input,select,button{font:inherit;color:#dce5f1;background:#0b1422;border:1px solid #34445d;border-radius:7px;padding:9px 12px}input{flex:1;min-width:130px}button{cursor:pointer}button:not(:disabled):hover{border-color:#65d4c4}button:disabled{opacity:.45;cursor:not-allowed}.recording-panel{margin-top:20px}.recording-panel p{padding:0 16px 16px;font-size:12px}.recording-panel .toolbar{padding-bottom:10px}.is-recording{color:#fbbf75;border-color:#85613b}.recording-summary{color:#a3b4cd;font-variant-numeric:tabular-nums}
+.scroll{max-height:70vh;overflow:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:12px}th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #233047;font-variant-numeric:tabular-nums}th{background:#172337;position:sticky;top:0;color:#a3b4cd;z-index:1}th:first-child,td:first-child{text-align:left}tbody tr{cursor:pointer}tbody tr:hover{background:#1b2c42}tr.selected{background:#1c3548}td:first-child{color:#b7cde5}td.inactive{color:#77879d}
+.detail{padding:18px}.detail h2{font-size:15px;word-break:break-all;margin:0 0 8px}label{color:#a3b4cd}canvas{width:100%;height:150px;display:block;margin:8px 0 18px;background:#0b1422;border-radius:8px}.joint-check{width:16px;height:16px;min-width:0;padding:0;flex:none;accent-color:#63ddcc;cursor:pointer}.joint-legend{display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:14px;font-size:12px;word-break:break-all}.legend{font-size:12px;color:#91a0b5;margin:10px 0 18px}.measured{color:#63ddcc}.target{color:#fbbf75}.empty{padding:40px;text-align:center;color:#91a0b5}footer{margin-top:18px;color:#77879d;font-size:12px;line-height:1.8}
+.imu-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}.imu-card{padding:16px}.imu-card h2{font-size:14px;color:#a3b4cd;margin:0 0 12px}.imu-vector{display:flex;gap:16px;flex-wrap:wrap}.imu-vector span{color:#91a0b5}.imu-vector b{display:block;margin-top:4px;color:#dce5f1;font-size:17px;font-variant-numeric:tabular-nums}@media(max-width:1000px){.imu-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:500px){.imu-grid{grid-template-columns:1fr}}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}.scroll{max-height:55vh}body{padding:16px}.stats{gap:20px;flex-wrap:wrap}}:focus-visible{outline:2px solid #63ddcc;outline-offset:2px}
+.torso-grid{grid-template-columns:repeat(5,minmax(0,1fr))}@media(max-width:1200px){.torso-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:500px){.torso-grid{grid-template-columns:1fr}}.depth-panel{margin:20px 0;padding:18px}.depth-panel h2{font-size:18px;margin:0 0 12px}.depth-options{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;margin:12px 0}.depth-options select{max-width:100%;min-width:0}.depth-options label{display:flex;gap:7px;align-items:center}.depth-options input[type=checkbox]{flex:none;width:16px;height:16px;min-width:0;accent-color:#63ddcc}.depth-params{display:flex;gap:12px;flex-wrap:wrap;padding:12px 0}.depth-params label{display:flex;gap:6px;align-items:center;font-size:12px}.depth-params input{width:76px;min-width:0;flex:none;padding:6px}.depth-image{max-width:640px;margin:12px auto;text-align:center}.depth-image canvas{width:100%;height:auto;image-rendering:pixelated;margin-bottom:8px;touch-action:none}.depth-image.stale canvas{opacity:.4}.depth-panel summary{cursor:pointer;color:#a3b4cd}.depth-caption{font-size:12px;min-height:1.7em;color:#91a0b5}.depth-panel p{font-size:12px}.depth-panel .status{font-size:13px;margin-left:8px}</style>
+</head>
+<body>
+<header><div><h1>Booster T1 <span style="color:#63ddcc">/</span> 关节实时监控</h1><p>查看 23DOF 关节状态、跟踪误差与最近 20 秒的变化</p></div><div id="status" class="status" role="status">正在连接…</div></header>
+<section class="panel recording-panel" aria-label="CSV 数据记录">
+<div class="toolbar"><button id="recordCsv" disabled>开始新记录</button><button id="downloadCsv" disabled>下载 CSV</button><select id="csvFiles" aria-label="选择 CSV 记录文件"><option value="">暂无记录文件</option></select><span id="csvStatus" role="status">正在读取记录状态…</span><span id="csvSummary" class="recording-summary">0 帧</span></div>
+<p>记录全部关节和两路 IMU，每个采样帧一行，持续写入机器人磁盘；刷新或关闭网页不会停止记录。暂停显示、搜索和绘图选择不影响记录。角度固定 rad，速度 rad/s，力矩 Nm，温度 °C，加速度 m/s²。停止后可选择文件下载。<br><span id="csvDirectory"></span></p>
+</section>
+<div class="stats"><span>控制端 Enable<b id="enable">—</b></span><span>关节数量<b id="count">—</b></span><span>监控时间 / s<b id="time">—</b></span><span>最大跟踪误差<b id="error">—</b></span><span>数据年龄 / ms<b id="age">—</b></span></div>
+<section class="panel depth-panel" aria-label="Policy 深度预览">
+<h2>Policy 相机 · 深度预览 <span id="depthStatus" class="status" role="status">等待画面</span></h2>
+<p>复用控制器采集的深度帧。以下设置仅影响网页预览，不修改 policy 输入或相机配置。</p>
+<div class="depth-options"><label><input type="checkbox" id="depthCrop" checked>裁剪</label><label><input type="checkbox" id="depthInpaint" checked>填洞</label><label><input type="checkbox" id="depthFilter">高斯滤波</label><label><input type="checkbox" id="depthNormalize" checked>归一化</label><select id="depthColor" aria-label="深度图配色"><option value="gray">灰度</option><option value="color">伪彩色</option></select><button id="depthReset">恢复预览默认值</button></div>
+<div class="depth-options" aria-label="深度数值录制"><select id="depthRecordFps" aria-label="深度录制帧率"><option value="5" selected>5 FPS · 最省空间</option><option value="10">10 FPS</option><option value="15">15 FPS</option><option value="20">20 FPS</option><option value="25">25 FPS</option><option value="30">30 FPS</option></select><label><input id="depthRecordVideo" type="checkbox" checked>同时保存 MP4</label><button id="depthRecordStart" disabled>开始深度录制</button><button id="depthRecordDownload" disabled>下载深度数据</button><button id="depthVideoDownload" disabled>下载视频</button><select id="depthRecordFiles" aria-label="选择深度记录文件"><option value="">暂无深度记录</option></select><span id="depthRecordStatus" role="status">正在获取录制状态…</span></div>
+<p>无损保存 float32 深度数值，支持 5～30 FPS，默认 5 FPS；可同时保存当前配色的 H.264 MP4。源帧率不足时仅录制收到的新帧，视频按所选帧率播放，真实时间以数值记录的时间戳为准。录制参数在开始时固定，后续调整预览不会改变当前记录；关闭网页仍继续保存到磁盘。</p>
+<details><summary>处理参数</summary><div class="depth-params">
+<label>裁剪上<input id="depthTop" type="number" min="0" max="35" step="1" value="18"></label><label>下<input id="depthBottom" type="number" min="0" max="35" step="1" value="0"></label><label>左<input id="depthLeft" type="number" min="0" max="63" step="1" value="16"></label><label>右<input id="depthRight" type="number" min="0" max="63" step="1" value="16"></label>
+<label>填洞阈值 / m<input id="depthThreshold" type="number" min="0" max="100" step="0.05" value="0.2"></label><label>填洞半径<input id="depthRadius" type="number" min="0.1" max="10" step="0.1" value="3"></label>
+<label>滤波核（奇数）<input id="depthKernel" type="number" min="1" max="15" step="2" value="3"></label><label>σ<input id="depthSigma" type="number" min="0.01" max="10" step="0.1" value="1"></label>
+<label>深度下限 / m<input id="depthMinimum" type="number" min="0" max="100" step="0.1" value="0"></label><label>上限 / m<input id="depthMaximum" type="number" min="0.01" max="100" step="0.1" value="2.5"></label></div></details>
+<div id="depthPicture" class="depth-image stale"><canvas id="depthCanvas" width="64" height="36" aria-label="控制器深度图"></canvas><div id="depthInfo" class="depth-caption">等待 Parkour / Hybrid 控制器发布画面</div><div id="depthPixel" class="depth-caption">指向图像可查看深度值</div></div>
+<p>处理顺序：64×36 原始深度 → 可选裁剪 → 可选填洞 → 可选滤波 → 可选归一化。色阶按深度上下限映射，归一化开启时数值为 0～1，关闭时为米。</p>
+</section>
+<h2 style="font-size:18px">Trunk IMU · 躯干 <span id="torso-status" class="status">等待数据</span></h2><p style="margin-bottom:14px">来源 rt/low_state · Parkour 与 DWaQ 共用此 Trunk IMU · 超过 100 ms 标记过期</p><section class="imu-grid torso-grid" aria-label="Trunk IMU 实时读数">
+<div class="panel imu-card"><h2 id="torso-rpy-label">姿态 RPY / rad</h2><div class="imu-vector"><span>Roll<b id="torso-rpy-0">—</b></span><span>Pitch<b id="torso-rpy-1">—</b></span><span>Yaw<b id="torso-rpy-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="torso-gyroscope-label">角速度 / rad/s</h2><div class="imu-vector"><span>X<b id="torso-gyroscope-0">—</b></span><span>Y<b id="torso-gyroscope-1">—</b></span><span>Z<b id="torso-gyroscope-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="torso-accelerometer-label">加速度 / m/s²</h2><div class="imu-vector"><span>X<b id="torso-accelerometer-0">—</b></span><span>Y<b id="torso-accelerometer-1">—</b></span><span>Z<b id="torso-accelerometer-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="torso-quaternion-label">四元数 / w, x, y, z</h2><div class="imu-vector"><span>W<b id="torso-quaternion-0">—</b></span><span>X<b id="torso-quaternion-1">—</b></span><span>Y<b id="torso-quaternion-2">—</b></span><span>Z<b id="torso-quaternion-3">—</b></span></div></div>
+<div class="panel imu-card"><h2>重力方向 / 无量纲</h2><div class="imu-vector"><span>X<b id="torso-projected_gravity-0">—</b></span><span>Y<b id="torso-projected_gravity-1">—</b></span><span>Z<b id="torso-projected_gravity-2">—</b></span></div></div></section><h2 style="font-size:18px">LowState IMU · 原始反馈</h2><section class="imu-grid" aria-label="IMU 实时读数">
+<div class="panel imu-card"><h2 id="imu-rpy-label">姿态 RPY / rad</h2><div class="imu-vector"><span>Roll<b id="imu-rpy-0">—</b></span><span>Pitch<b id="imu-rpy-1">—</b></span><span>Yaw<b id="imu-rpy-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="imu-gyroscope-label">角速度 / rad/s</h2><div class="imu-vector"><span>X<b id="imu-gyroscope-0">—</b></span><span>Y<b id="imu-gyroscope-1">—</b></span><span>Z<b id="imu-gyroscope-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="imu-accelerometer-label">加速度 / m/s²</h2><div class="imu-vector"><span>X<b id="imu-accelerometer-0">—</b></span><span>Y<b id="imu-accelerometer-1">—</b></span><span>Z<b id="imu-accelerometer-2">—</b></span></div></div>
+<div class="panel imu-card"><h2 id="imu-quaternion-label">四元数 / w, x, y, z</h2><div class="imu-vector"><span>W<b id="imu-quaternion-0">—</b></span><span>X<b id="imu-quaternion-1">—</b></span><span>Y<b id="imu-quaternion-2">—</b></span><span>Z<b id="imu-quaternion-3">—</b></span></div></div>
+</section>
+<main class="layout">
+<section class="panel" aria-label="关节数据"><div class="toolbar"><input id="search" placeholder="搜索关节，例如 elbow" aria-label="搜索关节"><select id="unit" aria-label="角度单位"><option value="rad">弧度 rad</option><option value="deg">角度 °</option></select><button id="pause">暂停显示</button></div>
+<div class="scroll"><table><thead><tr><th>绘图</th><th>关节 / DDS ID</th><th>Enable</th><th id="qHead">角度 rad</th><th>目标</th><th>误差</th><th id="vHead">速度 rad/s</th><th>力矩 Nm</th><th>温度 0 / °C</th><th>温度 1 / °C</th><th>Kp / Kd</th></tr></thead><tbody id="rows"></tbody></table><div id="empty" class="empty">等待机器人数据…</div></div></section>
+<section class="panel detail"><h2 id="selected">勾选关节查看曲线</h2><p id="control">可同时勾选多个关节</p><div id="jointLegend" class="joint-legend"></div><div class="legend">━ 实际值　┄ 同色虚线为目标值</div><label id="angleLabel">角度 / rad</label><canvas id="angle" aria-label="关节角度曲线"></canvas><label id="speedLabel">速度 / rad/s</label><canvas id="speed" aria-label="关节速度曲线"></canvas><label>反馈力矩 / Nm</label><canvas id="torque" aria-label="关节力矩曲线"></canvas><label>温度 / °C · 通道 0 实线，通道 1 虚线</label><canvas id="temperature" aria-label="关节双通道温度曲线"></canvas></section>
+</main><footer>网页仅用于查看和记录数据，不发送运动控制指令。Trunk IMU 来自 Booster DDS 话题 rt/low_state；四元数与重力方向由 RPY 推导，加速度为原始反馈，未去除重力。Enable 为控制端命令输出开关；使能状态超过 500 ms 未更新时显示为 —。C++ 控制程序中按 P 复位、R 进入策略；未按 9 时为空跑，虚线仅为计算目标，机器人不跟随。空跑不改变其他控制服务的状态。温度来自 LowState 电机 temperature 字段，缺失或无效值显示为 —。力矩为 DDS LowState 的 tau_est 反馈值；目标由独立话题推送，未使能也显示；目标数据超过 500 ms 未更新时显示为 —。后台默认最高 50 Hz 采样并推送，网页按屏幕刷新率绘制。</footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let latest=null, paused=false, dirty=false, latestReceivedAt=0;
+const selected=new Set(), histories=new Map();
+const rowCache=new Map();
+let rateStarted=performance.now(), rateSamples=0, measuredRate=0, receivedSample=-1;
+const factor=()=>$('unit').value==='deg'?180/Math.PI:1;
+const suffix=()=>$('unit').value==='deg'?'°':'rad';
+const fmt=x=>Number.isFinite(x)?x.toFixed(3):'—';
+const fmtTemperature=x=>Number.isFinite(x)?x.toFixed(1):'—';
+function status(text,kind=''){ $('status').textContent=text; $('status').className='status '+kind; }
+const jointColor=index=>`hsl(${(index*137.508)%360} 75% 67%)`;
+function selectJoint(name,checked){
+ if(checked){selected.add(name);histories.set(name,{points:[],sample:-1});}
+ else{selected.delete(name);histories.delete(name);}
+ record();render();
+}
+function renderTorsoImu(){
+ const torso=latest.torso_imu, age=torso?.age_ms===null?null:(torso?.age_ms||0)+performance.now()-latestReceivedAt;
+ const fresh=torso?.fresh&&age!==null&&age<100;
+ const imu=fresh?torso.data:null;
+ const badge=$('torso-status');
+ badge.textContent=!torso?.samples?'未收到':!torso.valid?'无效数据':fresh?'在线':`已过期 · ${Math.round(age)} ms`;
+ badge.className='status '+(fresh?'live':'bad');
+ $('torso-rpy-label').textContent='姿态 RPY / '+suffix();
+ $('torso-gyroscope-label').textContent='角速度 / '+suffix()+'/s';
+ for(const [key,size] of [['rpy',3],['gyroscope',3],['accelerometer',3],['quaternion',4],['projected_gravity',3]]){
+  const values=imu?.[key],f=(key==='rpy'||key==='gyroscope')?factor():1;
+  for(let i=0;i<size;i++)$('torso-'+key+'-'+i).textContent=values?fmt(values[i]*f):'—';
+ }
+}
+function renderImu(){
+ const imu=latest.age_ms!==null&&latest.age_ms<=1000?latest.imu:null;
+ $('imu-rpy-label').textContent='姿态 RPY / '+suffix();
+ $('imu-gyroscope-label').textContent='角速度 / '+suffix()+'/s';
+ for(const [key,size] of [['rpy',3],['gyroscope',3],['accelerometer',3],['quaternion',4]]){
+  const values=imu?.[key],f=(key==='rpy'||key==='gyroscope')?factor():1;
+  for(let i=0;i<size;i++)$('imu-'+key+'-'+i).textContent=values?fmt(values[i]*f):'—';
+ }
+}
+function render(){
+ if(!latest)return;
+ renderImu();
+ renderTorsoImu();
+ const joints=latest.joints, f=factor();
+ $('enable').textContent=latest.dry_run?'OFF · 空跑':latest.output_enabled===true?'ON':latest.output_enabled===false?'OFF':'—';
+ $('enable').style.color=latest.output_enabled===true?'#6ee7b7':latest.output_enabled===false?'#fbbf75':'#91a0b5';
+ $('count').textContent=joints.length; $('time').textContent=fmt(latest.simulation_time);
+ $('age').textContent=latest.age_ms===null?'—':Math.round(latest.age_ms);
+ const active=joints.filter(j=>j.target_available); $('error').textContent=active.length?fmt(Math.max(...active.map(j=>Math.abs(j.error)))*f)+' '+suffix():'—';
+ $('qHead').textContent='角度 '+suffix(); $('vHead').textContent='速度 '+suffix()+'/s';
+ const query=$('search').value.trim().toLowerCase(), visible=joints.filter(j=>j.name.toLowerCase().includes(query));
+ for(const joint of joints){
+  let row=rowCache.get(joint.name);
+  if(!row){
+   row=document.createElement('tr');
+   const cell=document.createElement('td'),checkbox=document.createElement('input');
+   checkbox.type='checkbox';checkbox.className='joint-check';checkbox.setAttribute('aria-label','绘图 '+joint.name);
+   checkbox.onchange=()=>selectJoint(joint.name,checkbox.checked);cell.appendChild(checkbox);row.appendChild(cell);
+   for(let i=0;i<10;i++)row.appendChild(document.createElement('td'));
+   rowCache.set(joint.name,row);$('rows').appendChild(row);
+  }
+  row.className=selected.has(joint.name)?'selected':'';
+  row.children[0].children[0].checked=selected.has(joint.name);
+  row.hidden=!joint.name.toLowerCase().includes(query);
+  const values=[joint.name+' / '+joint.index,joint.enabled===true?'ON':joint.enabled===false?'OFF':'—',fmt(joint.q*f),joint.target_available?fmt(joint.q_target*f):'—',joint.target_available?fmt(joint.error*f):'—',fmt(joint.dq*f),fmt(joint.tau),fmtTemperature(joint.temperature_0_c),fmtTemperature(joint.temperature_1_c),joint.kp+' / '+joint.kd];
+  values.forEach((value,i)=>{if(row.children[i+1].textContent!==String(value))row.children[i+1].textContent=value;});
+  row.children[2].style.color=joint.enabled===true?'#6ee7b7':joint.enabled===false?'#fbbf75':'#91a0b5';
+ }
+ $('empty').hidden=visible.length>0;$('empty').textContent=joints.length?'没有匹配的关节':'等待机器人数据…';
+ $('selected').textContent=selected.size?'已勾选 '+selected.size+' 个关节':'勾选关节查看曲线';
+ $('control').textContent=selected.size?'各关节使用独立颜色，目标值使用同色虚线':'在左侧勾选一个或多个关节';
+ $('jointLegend').replaceChildren();
+ for(const joint of joints.filter(j=>selected.has(j.name))){
+  const label=document.createElement('span');label.style.color=jointColor(joint.index);label.textContent='━ '+joint.name;$('jointLegend').appendChild(label);
+ }
+ $('angleLabel').textContent='角度 / '+suffix();$('speedLabel').textContent='速度 / '+suffix()+'/s';
+ plot('angle','q','qt');plot('speed','v','vt');plot('torque','tau');plot('temperature','temperature0','temperature1');
+}
+function record(){
+ if(!latest)return;
+ for(const joint of latest.joints){
+  const series=histories.get(joint.name);if(!series||series.sample===latest.sample_id)continue;
+  const t=latest.simulation_time,points=series.points;
+  if(points.length&&t<points.at(-1).t)points.length=0;
+  points.push({t,q:joint.q,qt:joint.target_available?joint.q_target:null,v:joint.dq,vt:joint.target_available?joint.dq_target:null,tau:joint.tau,temperature0:joint.temperature_0_c,temperature1:joint.temperature_1_c});
+  while(points.length&&(points[0].t<t-20||points.length>10000))points.shift();
+  series.sample=latest.sample_id;
+ }
+}
+function clearHistory(){for(const series of histories.values()){series.points=[];series.sample=-1;}}
+function plot(id,key,target){
+ const canvas=$(id), scale=window.devicePixelRatio||1, w=canvas.clientWidth,h=150;
+ if(canvas.width!==Math.round(w*scale)||canvas.height!==Math.round(h*scale)){canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);}
+ const ctx=canvas.getContext('2d');ctx.setTransform(scale,0,0,scale,0,0);ctx.clearRect(0,0,w,h);
+ const series=latest.joints.filter(j=>selected.has(j.name)).map(j=>({color:jointColor(j.index),points:histories.get(j.name).points})).filter(s=>s.points.length);
+ if(!series.length){ctx.fillStyle='#91a0b5';ctx.font='12px system-ui';ctx.fillText('请勾选需要绘图的关节',20,75);return;}
+ const f=(key==='tau'||key==='temperature0')?1:factor();let low=Infinity,high=-Infinity;
+ for(const s of series)for(const p of s.points)for(const field of target?[key,target]:[key]){
+  if(Number.isFinite(p[field])){low=Math.min(low,p[field]*f);high=Math.max(high,p[field]*f);}
+ }
+ if(!Number.isFinite(low)||!Number.isFinite(high)){ctx.fillStyle='#91a0b5';ctx.font='12px system-ui';ctx.fillText('暂无有效数据',20,75);return;}
+ const padding=Math.max((high-low)*.15,.01);low-=padding;high+=padding;
+ const end=latest.simulation_time,begin=end-20;
+ const x=t=>48+(t-begin)/20*(w-62),y=v=>12+(high-v)/(high-low)*(h-36);
+ ctx.font='10px system-ui';ctx.fillStyle='#91a0b5';ctx.strokeStyle='#233047';ctx.lineWidth=1;ctx.setLineDash([]);
+ for(let i=0;i<3;i++){const v=low+(high-low)*i/2;ctx.beginPath();ctx.moveTo(46,y(v));ctx.lineTo(w-10,y(v));ctx.stroke();ctx.fillText(v.toFixed(2),3,y(v)+3);}
+ ctx.fillText('−20 s',48,h-6);ctx.fillText('现在',w-35,h-6);
+ function line(points,field,color,dash){ctx.strokeStyle=color;ctx.setLineDash(dash);ctx.lineWidth=1.6;ctx.beginPath();let started=false;
+  for(const p of points){if(!Number.isFinite(p[field])){started=false;continue;}if(!started){ctx.moveTo(x(p.t),y(p[field]*f));started=true;}else ctx.lineTo(x(p.t),y(p[field]*f));}ctx.stroke();}
+ for(const s of series){line(s.points,key,s.color,[]);if(target)line(s.points,target,s.color,[5,4]);}
+}
+// Camera preview is one-way telemetry. These GET options never reach the controller.
+const depthToggles={crop:'depthCrop',inpaint:'depthInpaint',filter:'depthFilter',normalize:'depthNormalize'};
+const depthNumbers={top:'depthTop',bottom:'depthBottom',left:'depthLeft',right:'depthRight',threshold:'depthThreshold',radius:'depthRadius',kernel:'depthKernel',sigma:'depthSigma',minimum:'depthMinimum',maximum:'depthMaximum'};
+let depthDefaults=null,depthFrame=null,depthRevision=0,depthRequest=null,depthTimer=null,depthStopped=false;
+function depthQuery(){
+ const query=new URLSearchParams();
+ for(const [key,id] of Object.entries(depthToggles))query.set(key,$(id).checked?'1':'0');
+ for(const [key,id] of Object.entries(depthNumbers))query.set(key,$(id).value);
+ return query.toString();
+}
+function drawDepth(frame){
+ const canvas=$('depthCanvas');canvas.width=frame.width;canvas.height=frame.height;
+ const context=canvas.getContext('2d'),image=context.createImageData(frame.width,frame.height);
+ const low=frame.units==='normalized'?0:frame.options.minimum,high=frame.units==='normalized'?1:frame.options.maximum;
+ const color=$('depthColor').value==='color';
+ for(let i=0;i<frame.image.length;i++){
+  const value=Math.max(0,Math.min(1,(frame.image[i]-low)/(high-low))),offset=i*4;
+  if(color){
+   const channel=shift=>Math.round(255*Math.max(0,Math.min(1,1.5-Math.abs(4*value-shift))));
+   image.data[offset]=channel(3);image.data[offset+1]=channel(2);image.data[offset+2]=channel(1);
+  }else{image.data[offset]=image.data[offset+1]=image.data[offset+2]=Math.round(value*255);}
+  image.data[offset+3]=255;
+ }
+ context.putImageData(image,0,0);
+}
+async function refreshDepth(){
+ if(depthStopped)return;
+ const revision=depthRevision,controller=new AbortController();depthRequest=controller;
+ const timeout=setTimeout(()=>controller.abort(),2000);
+ try{
+  const response=await fetch('/api/depth?'+depthQuery(),{cache:'no-store',signal:controller.signal});
+  const frame=await response.json();
+  if(revision!==depthRevision)return;
+  if(!response.ok||frame.error)throw new Error(frame.error||'无法读取画面');
+  $('depthStatus').textContent=!frame.available?'等待画面':frame.fresh?'在线':'画面已过期';
+  $('depthStatus').className='status '+(frame.fresh?'live':'bad');
+  $('depthPicture').className='depth-image'+(frame.fresh?'':' stale');
+  if(frame.image){
+   depthFrame=frame;drawDepth(frame);
+   const unit=frame.units==='normalized'?'归一化':'m';
+   $('depthInfo').textContent=frame.width+'×'+frame.height+' · '+(frame.source==='simulation'?'仿真':'RealSense')+' · 帧 '+frame.sequence+' · '+Math.min(...frame.image).toFixed(3)+'～'+Math.max(...frame.image).toFixed(3)+' '+unit;
+  }else{$('depthInfo').textContent='等待 Parkour / Hybrid 控制器发布画面';}
+ }catch(error){
+  if(revision===depthRevision){$('depthStatus').textContent=error.name==='AbortError'?'预览连接超时':'预览不可用';$('depthStatus').className='status bad';$('depthInfo').textContent=error.name==='AbortError'?'正在重试…':error.message;$('depthPicture').className='depth-image stale';}
+ }finally{clearTimeout(timeout);depthRequest=null;if(!depthStopped)depthTimer=setTimeout(refreshDepth,33);}
+}
+function depthSettingsChanged(){depthRevision++;if(depthRequest)depthRequest.abort();$('depthPixel').textContent='指向图像可查看深度值';}
+for(const id of [...Object.values(depthToggles),...Object.values(depthNumbers)])$(id).onchange=depthSettingsChanged;
+$('depthColor').onchange=()=>{if(depthFrame)drawDepth(depthFrame);};
+function applyDepthDefaults(){
+ if(!depthDefaults)return;
+ for(const [key,id] of Object.entries(depthToggles))$(id).checked=depthDefaults[key];
+ for(const [key,id] of Object.entries(depthNumbers))$(id).value=depthDefaults[key];
+ depthSettingsChanged();
+}
+$('depthReset').onclick=applyDepthDefaults;
+$('depthCanvas').onmousemove=event=>{
+ if(!depthFrame)return;
+ const box=$('depthCanvas').getBoundingClientRect(),x=Math.floor((event.clientX-box.left)*depthFrame.width/box.width),y=Math.floor((event.clientY-box.top)*depthFrame.height/box.height);
+ if(x<0||y<0||x>=depthFrame.width||y>=depthFrame.height)return;
+ $('depthPixel').textContent='像素 ('+x+', '+y+')：'+depthFrame.image[y*depthFrame.width+x].toFixed(4)+(depthFrame.units==='normalized'?'（归一化）':' m');
+};
+(async()=>{
+ try{const response=await fetch('/api/depth/config',{cache:'no-store'});if(response.ok){depthDefaults=(await response.json()).defaults;applyDepthDefaults();}}
+ catch(error){$('depthInfo').textContent='正在连接预览服务…';}
+ refreshDepth();
+})();
+// Depth values are recorded by the backend, independently of browser lifetime.
+let depthRecordState=null,depthRecordBusy=false;
+function renderDepthRecording(state){
+ depthRecordState=state;
+ $('depthRecordStart').textContent=state.recording?'停止深度录制':state.saving?'正在保存…':'开始深度录制';
+ $('depthRecordStart').disabled=depthRecordBusy||(!state.recording&&state.saving);
+ $('depthRecordFps').disabled=state.recording||state.saving;
+ $('depthRecordVideo').disabled=state.recording||state.saving;
+ if((state.recording||state.saving)&&state.metadata){$('depthRecordFps').value=state.metadata.fps;$('depthRecordVideo').checked=Boolean(state.metadata.video);}
+ $('depthRecordStatus').textContent=state.error||((state.recording?'正在录制':'已停止')+' · '+state.frames+' 帧'+(state.metadata?' · '+state.metadata.width+'×'+state.metadata.height+' · '+state.metadata.fps+' FPS · 实录 '+(state.sampled_fps||0).toFixed(1)+' FPS':''));
+ const choice=$('depthRecordFiles').value;$('depthRecordFiles').replaceChildren();
+ if(!state.files.length){const option=document.createElement('option');option.value='';option.textContent='暂无深度记录';$('depthRecordFiles').appendChild(option);}
+ for(const file of state.files){const option=document.createElement('option');option.value=file.name;option.textContent=file.name+' · '+(file.bytes/1024).toFixed(1)+' KB';$('depthRecordFiles').appendChild(option);}
+ if(state.files.some(file=>file.name===choice))$('depthRecordFiles').value=choice;
+ updateDepthDownload();
+}
+function updateDepthDownload(){
+ const name=$('depthRecordFiles').value,blocked=!name||!depthRecordState||(name===depthRecordState.filename&&depthRecordState.saving);
+ $('depthRecordDownload').disabled=blocked;
+ $('depthVideoDownload').disabled=blocked||!depthRecordState.files.find(file=>file.name===name)?.video;
+}
+async function depthRecordRequest(path,body){
+ const response=await fetch(path,{cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+ const state=await response.json();if(!response.ok)throw new Error(state.error||'深度录制请求失败');return state;
+}
+async function refreshDepthRecording(){if(depthRecordBusy)return;try{renderDepthRecording(await depthRecordRequest('/api/depth-recordings'));}catch(error){$('depthRecordStatus').textContent=error.message;$('depthRecordStart').disabled=true;}}
+$('depthRecordStart').onclick=async()=>{
+ if(depthRecordBusy||!depthRecordState)return;
+ const starting=!depthRecordState.recording;depthRecordBusy=true;$('depthRecordStart').disabled=true;
+ try{
+  const state=await depthRecordRequest('/api/depth-recordings/'+(starting?'start':'stop'),starting?{options:Object.fromEntries(new URLSearchParams(depthQuery())),fps:Number($('depthRecordFps').value),video:$('depthRecordVideo').checked,color:$('depthColor').value}:{});
+  renderDepthRecording(state);if(starting){$('depthRecordFiles').value=state.filename;updateDepthDownload();}
+ }catch(error){$('depthRecordStatus').textContent=error.message;}finally{depthRecordBusy=false;$('depthRecordStart').disabled=!depthRecordState||(!depthRecordState.recording&&depthRecordState.saving);}
+};
+$('depthRecordFiles').onchange=updateDepthDownload;
+$('depthRecordDownload').onclick=()=>{if($('depthRecordDownload').disabled)return;const link=document.createElement('a');link.href='/api/depth-recordings/download?name='+encodeURIComponent($('depthRecordFiles').value);link.download=$('depthRecordFiles').value;document.body.appendChild(link);link.click();link.remove();};
+$('depthVideoDownload').onclick=()=>{if($('depthVideoDownload').disabled)return;const file=depthRecordState.files.find(file=>file.name===$('depthRecordFiles').value);const link=document.createElement('a');link.href='/api/depth-recordings/download?name='+encodeURIComponent(file.video);link.download=file.video;document.body.appendChild(link);link.click();link.remove();};
+refreshDepthRecording();const depthRecordPoll=setInterval(refreshDepthRecording,1000);
+// Recording lives on the robot; browser reconnections only refresh its status.
+let csvState=null,csvBusy=false;
+function renderCsvState(state){
+ csvState=state;
+ const saving=state.saving&&!state.recording;
+ $('recordCsv').textContent=state.recording?'停止记录':saving?'正在保存…':'开始新记录';
+ $('recordCsv').className=state.recording?'is-recording':'';
+ $('recordCsv').disabled=csvBusy||saving;
+ $('csvStatus').textContent=state.error|| (state.recording?'正在写入机器人磁盘':saving?'正在保存最后的数据':'记录已停止');
+ $('csvStatus').className=state.error?'bad':'';
+ $('csvSummary').textContent=state.rows+' 帧'+(state.lost_samples?' · 丢失 '+state.lost_samples+' 帧':'');
+ $('csvDirectory').textContent='机器人保存目录：'+state.directory;
+ const choice=$('csvFiles').value,files=state.files||[];
+ $('csvFiles').replaceChildren();
+ if(!files.length){const option=document.createElement('option');option.value='';option.textContent='暂无记录文件';$('csvFiles').appendChild(option);}
+ for(const file of files){
+  const option=document.createElement('option');option.value=file.name;
+  option.textContent=file.name+' · '+(file.bytes/1024/1024).toFixed(2)+' MB';
+  $('csvFiles').appendChild(option);
+ }
+ if(files.some(file=>file.name===choice))$('csvFiles').value=choice;
+ updateCsvDownload();
+}
+function updateCsvDownload(){
+ const file=$('csvFiles').value;
+ $('downloadCsv').disabled=!file||!csvState||(file===csvState.filename&&csvState.saving);
+}
+async function csvRequest(path,method='GET'){
+ const response=await fetch(path,{method,cache:'no-store',...(method==='POST'?{headers:{'Content-Type':'application/json'},body:'{}'}:{})});
+ const state=await response.json();
+ if(!response.ok)throw new Error(state.error||'记录请求失败');
+ return state;
+}
+async function refreshCsv(){
+ if(csvBusy)return;
+ try{renderCsvState(await csvRequest('/api/recordings'));}
+ catch(error){$('csvStatus').textContent='无法获取记录状态：'+error.message;$('recordCsv').disabled=true;$('downloadCsv').disabled=true;}
+}
+$('recordCsv').onclick=async()=>{
+ if(csvBusy||!csvState)return;
+ csvBusy=true;$('recordCsv').disabled=true;
+ const starting=!csvState.recording;
+ try{
+  const state=await csvRequest('/api/recordings/'+(starting?'start':'stop'),'POST');renderCsvState(state);
+  if(starting){$('csvFiles').value=state.filename;updateCsvDownload();}
+ }
+ catch(error){$('csvStatus').textContent='记录操作失败：'+error.message;}
+ finally{csvBusy=false;$('recordCsv').disabled=!csvState||(csvState.saving&&!csvState.recording);}
+};
+$('csvFiles').onchange=updateCsvDownload;
+$('downloadCsv').onclick=()=>{
+ if($('downloadCsv').disabled)return;
+ const link=document.createElement('a');
+ link.href='/api/recordings/download?name='+encodeURIComponent($('csvFiles').value);
+ link.download=$('csvFiles').value;document.body.appendChild(link);link.click();link.remove();
+};
+refreshCsv();
+const csvPoll=setInterval(refreshCsv,1000);
+// One persistent connection; ingest every received sample independently of drawing.
+const stream=new EventSource('/api/stream');
+stream.onmessage=event=>{
+ const data=JSON.parse(event.data);
+ if(data.sample_id<receivedSample){clearHistory();rateSamples=0;rateStarted=performance.now();}
+ if(data.sample_id!==receivedSample&&data.joints.length)rateSamples++;
+ receivedSample=data.sample_id;
+ const now=performance.now();
+ if(now-rateStarted>=1000){measuredRate=Math.round(rateSamples*1000/(now-rateStarted));rateSamples=0;rateStarted=now;}
+ if(!paused){latest=data;latestReceivedAt=performance.now();record();dirty=true;}
+ if(paused)status('显示已暂停');else if(!data.joints.length)status('等待机器人数据');else if(data.age_ms>1000)status('数据未更新 / 机器人状态流可能中断','bad');else status('实时连接 · '+measuredRate+' Hz','live');
+};
+stream.onerror=()=>status('连接中断 · 自动重试','bad');
+function draw(){if(dirty){dirty=false;render();}else if(latest&&!paused){renderTorsoImu();}requestAnimationFrame(draw);}
+requestAnimationFrame(draw);
+window.addEventListener('pagehide',()=>{stream.close();clearInterval(csvPoll);clearInterval(depthRecordPoll);depthStopped=true;clearTimeout(depthTimer);if(depthRequest)depthRequest.abort();});
+window.addEventListener('pageshow',event=>{if(event.persisted)window.location.reload();});
+$('search').oninput=render;$('unit').onchange=render;
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'继续显示':'暂停显示';if(!paused)clearHistory();};
+window.addEventListener('resize',()=>{dirty=true;});
+</script>
+</body>
+</html>
