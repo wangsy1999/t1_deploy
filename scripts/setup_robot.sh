@@ -197,8 +197,10 @@ if ((!deps_only)); then
     "$python" - "$root/install" <<'PY'
 from pathlib import Path
 import sys
-for name in ('t1', 'monitor', 'realsense', 'parkour'):
+for name in ('t1', 'monitor', 'realsense'):
     path = Path(sys.argv[1]) / name
+    if not path.is_file():
+        continue
     path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
     path.chmod(path.stat().st_mode | 0o111)
 PY
@@ -209,4 +211,4 @@ if ((verify_camera)); then
 fi
 printf '\nSetup complete. No controller was started.\n'
 printf 'Run: cd "%s/install"\n' "$root"
-printf './t1 monitor eth0 0.0.0.0 8765\n./t1 parkour real eth0\n'
+printf './t1 monitor eth0 0.0.0.0 8765\n./t1 dwaq real eth0\n'
