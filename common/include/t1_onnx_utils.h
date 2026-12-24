@@ -56,6 +56,35 @@ struct InputTensor {
     std::vector<int64_t> shape; // 包含 batch 维度，例如 [1, 480]
 };
 
+// 运行时确定输出长度的同步执行入口，直接写入调用方预分配缓冲区。
+inline void RunInto(Ort::Session& session, const std::vector<InputTensor>& inputs,
+                    const std::string& output_name, std::vector<float>& output_values) {
+    auto cpu_memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    std::vector<Ort::Value> input_tensors;
+    std::vector<const char*> input_names;
+    input_tensors.reserve(inputs.size());
+    input_names.reserve(inputs.size());
+    for (const auto& input : inputs) {
+        input_tensors.push_back(Ort::Value::CreateTensor<float>(
+            cpu_memory, input.data, input.size, input.shape.data(), input.shape.size()));
+        input_names.push_back(input.name);
+    }
+    const char* output_name_pointer = output_name.c_str();
+    auto output_tensors = session.Run(
+        Ort::RunOptions{nullptr}, input_names.data(), input_tensors.data(), input_tensors.size(),
+        &output_name_pointer, 1);
+    const auto output_info = output_tensors.front().GetTensorTypeAndShapeInfo();
+    if (output_info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        output_info.GetElementCount() != output_values.size()) {
+        throw std::runtime_error("Unexpected ONNX output type/size");
+    }
+    const auto* values = output_tensors.front().GetTensorData<float>();
+    for (std::size_t i = 0; i < output_values.size(); ++i) {
+        if (!std::isfinite(values[i])) throw std::runtime_error("Non-finite network output");
+        output_values[i] = values[i];
+    }
+}
+
 // 同步执行：借用输入缓冲区创建张量，返回前将输出复制到独立数组。
 // OutputSize 是策略期望的输出元素数，运行后还会检查类型、数量及有限性。
 template<std::size_t OutputSize>

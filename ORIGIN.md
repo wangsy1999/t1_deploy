@@ -35,17 +35,20 @@ In this repository it lives in `apps/monitor/joint_monitor.py` and
 relocatable source/install launcher. Python SDK and CycloneDDS are external dependencies.
 
 Model: `apps/dwaq/models/policy.onnx`
-SHA256: `9b0675da43e047084fac72fab9221d54c5306e9f7f4ccd36e651a61841d2d13e`
+SHA256: `e0c62db6c5c1133b45e669720793c3d41e8453b799ce0a21860239606a487b82`
 
 Configuration: `apps/dwaq/config/t1_locomotion.json`
 Original SHA256: `09f7c133dc5e043aed7572d545e51f12dadf59cd11bcafa338e452c890db0c59`
-Current SHA256: `568731c0f88d0ad40aa9fc3dc81b9389b0c6b07244f65d7ce29c952183b00a81`
+Current SHA256: `8b50ebd6e11538fadd5b65eddc07a4e2b257ddb9f90f900025cf0d71af4820fd`
 The current model is copied from
-`/home/wsy/rl/lab3/logs/rsl_rl/t1_dwaq/2026-11-13_10-08-23/exported/policy.onnx`.
+`/home/wsy/rl/lab3/logs/rsl_rl/t1_dwaq/2026-12-23_20-48-14/exported/policy.onnx`
+(task `Booster-T1-21dof-DreamWaQ`, 21-DOF fixed-head policy with `[1,72] + [1,360] -> [1,21]`).
 Deployment parameters are aligned with this run's `params/env.yaml` and `params/agent.yaml`:
 five whole observation frames ordered oldest to newest (`history_order: time`),
-waist roll/pitch stiffness 50, raw action clipping at 100 with clipped action feedback,
-and no policy joint-target clipping. Existing hardware target limits remain active.
+21-joint PhysX BFS `joint_ids_map` onto Booster T1 23DOF DDS motors (`2..22`) with head joints
+(`0..1`) held at `0.0` rad, matching `init_state.joint_pos`, actuator PD gains (`stiffness`/`damping`),
+raw action clipping at 100 with clipped action feedback, and no policy joint-target clipping.
+Existing 23-DOF hardware target limits remain active.
 The 20 ms period, joint mapping, default pose, action scale, observation scales
 and command ranges match the training run.
 

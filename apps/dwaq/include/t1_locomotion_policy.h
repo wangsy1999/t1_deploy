@@ -5,8 +5,9 @@
 #include "t1_observation_history.h"
 #include "t1_onnx_utils.h"
 
-// Booster T1 23DOF velocity locomotion policy interface.
-// No Isaac runtime is used. Arrays from DDS are reordered before inference.
+// Booster T1 velocity locomotion policy interface (supports 21DOF fixed-head or 23DOF policies).
+// No Isaac runtime is used. Arrays from DDS are reordered before inference; unmapped DDS joints
+// (such as fixed head joints in 21DOF policies) are held at their default DDS positions.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,14 +21,12 @@
 #include <yaml-cpp/yaml.h>
 
 namespace t1_policy {
-constexpr int kJoints = static_cast<int>(t1_joints::kJointCount); // 23
-constexpr int kFrame = 9 + 3 * kJoints; // 78
+constexpr int kJoints = static_cast<int>(t1_joints::kJointCount); // 23 DDS motors
 constexpr int kHistory = 5;
-constexpr int kObservation = kFrame * kHistory; // 390
 using Joints = std::array<float, kJoints>;
 using Velocity = std::array<float, 3>; // vx、vy (m/s)、wz (rad/s)
-using Frame = std::array<float, kFrame>;
-using Observation = std::array<float, kObservation>;
+using Frame = std::vector<float>;
+using Observation = std::vector<float>;
 using Bounds = std::array<float, 2>; // 下限、上限
 
 struct State {
@@ -48,24 +47,31 @@ public:
         LoadObservationParameters(cfg);
         LoadVelocityLimits(cfg);
         LoadNetwork(model_path);
+        AllocateBuffers();
         Reset();
     }
 
     Joints Step(const State& state, const Velocity& velocity) {
-        auto obs = Observe(state, velocity);
-        const auto actions = PredictActions(obs);
-        return ProcessActions(actions);
+        BuildObservationFrame(state, velocity, current_frame_);
+        UpdateHistory(current_frame_);
+        PackObservationHistory(observation_);
+        PredictActions(observation_, action_output_);
+        return ProcessActions(action_output_);
     }
 
     Observation Observe(const State& state, const Velocity& velocity) {
-        const auto frame = BuildObservationFrame(state, velocity);
-        UpdateHistory(frame);
-        return PackObservationHistory();
+        BuildObservationFrame(state, velocity, current_frame_);
+        UpdateHistory(current_frame_);
+        PackObservationHistory(observation_);
+        return observation_;
     }
 
-    Joints ProcessActions(const Joints& actions) {
-        Joints target{};
-        for (int joint = 0; joint < kJoints; ++joint) {
+    Joints ProcessActions(const std::vector<float>& actions) {
+        if (static_cast<int>(actions.size()) != policy_joints_) {
+            throw std::runtime_error("Unexpected policy action length");
+        }
+        Joints target = default_dds_;
+        for (int joint = 0; joint < policy_joints_; ++joint) {
             if (!std::isfinite(actions[joint])) {
                 throw std::runtime_error("Non-finite policy action");
             }
@@ -83,17 +89,16 @@ public:
     }
 
     void Reset() {
-        last_action_.fill(0);
+        std::fill(last_action_.begin(), last_action_.end(), 0.0f);
         history_ready_ = false;
     }
 
     const char* Interface() const {
-        return input_names_.size() == 2 ? "float32 [1,78] + [1,390] -> [1,23]"
-                                        : "float32 [1,390] -> [1,23]";
+        return interface_desc_.c_str();
     }
 
     Joints DefaultDds() const {
-        return t1_joints::ToMotorOrder(default_pos_, motor_ids_);
+        return default_dds_;
     }
 
     void ClampVelocity(Velocity& command) const {
@@ -123,12 +128,8 @@ private:
     static constexpr int kGravityOffset = 3;
     static constexpr int kCommandOffset = 6;
     static constexpr int kJointPositionOffset = 9;
-    static constexpr int kJointVelocityOffset = kJointPositionOffset + kJoints;
-    static constexpr int kPreviousActionOffset = kJointVelocityOffset + kJoints;
 
-    Frame BuildObservationFrame(const State& state, const Velocity& velocity) const {
-        Frame frame{};
-
+    void BuildObservationFrame(const State& state, const Velocity& velocity, Frame& frame) const {
         float norm = 0;
         for (float component : state.quaternion) {
             norm += component * component;
@@ -146,53 +147,68 @@ private:
         frame[kGravityOffset + 2] = 2 * (x * x + y * y) - 1;
         for (int i = 0; i < 3; ++i) frame[kCommandOffset + i] = velocity[i];
 
-        for (int joint = 0; joint < kJoints; ++joint) {
+        const int joint_vel_offset = kJointPositionOffset + policy_joints_;
+        const int prev_action_offset = joint_vel_offset + policy_joints_;
+        for (int joint = 0; joint < policy_joints_; ++joint) {
             const int motor = motor_ids_[joint];
             frame[kJointPositionOffset + joint] = state.q[motor] - default_pos_[joint];
-            frame[kJointVelocityOffset + joint] = state.dq[motor];
-            frame[kPreviousActionOffset + joint] = last_action_[joint];
+            frame[joint_vel_offset + joint] = state.dq[motor];
+            frame[prev_action_offset + joint] = last_action_[joint];
         }
 
-        for (int i = 0; i < kFrame; ++i) {
+        for (int i = 0; i < frame_size_; ++i) {
             frame[i] *= obs_scale_[i];
             if (!std::isfinite(frame[i])) throw std::runtime_error("Non-finite observation");
             frame[i] = std::clamp(frame[i], obs_clip_[i][0], obs_clip_[i][1]);
         }
-        return frame;
     }
 
     void UpdateHistory(const Frame& frame) {
-        current_frame_ = frame;
-        t1_inference::PushHistory(history_, frame, history_ready_);
+        if (!history_ready_) {
+            for (auto& slot : history_) {
+                std::copy(frame.begin(), frame.end(), slot.begin());
+            }
+            history_ready_ = true;
+        } else {
+            for (int i = 0; i + 1 < kHistory; ++i) {
+                std::copy(history_[i + 1].begin(), history_[i + 1].end(), history_[i].begin());
+            }
+            std::copy(frame.begin(), frame.end(), history_.back().begin());
+        }
     }
 
-    Observation PackObservationHistory() const {
-        Observation observation{};
+    void PackObservationHistory(Observation& observation) const {
         if (time_major_history_) {
             auto output = observation.begin();
             for (const auto& frame : history_)
                 output = std::copy(frame.begin(), frame.end(), output);
         } else {
-            const std::array<int, 6> sizes{3, 3, 3, kJoints, kJoints, kJoints};
+            const std::array<int, 6> sizes{3, 3, 3, policy_joints_, policy_joints_, policy_joints_};
             t1_inference::PackTermMajor(history_, sizes, observation.begin());
         }
-        return observation;
     }
 
-    Joints PredictActions(Observation& observation) {
+    void PredictActions(Observation& observation, std::vector<float>& actions) {
         std::vector<t1_onnx::InputTensor> inputs;
+        inputs.reserve(input_names_.size());
         for (std::size_t i = 0; i < input_names_.size(); ++i) {
-            float* data = input_sizes_[i] == kFrame ? current_frame_.data() : observation.data();
+            float* data = input_sizes_[i] == frame_size_ ? current_frame_.data() : observation.data();
             inputs.push_back({input_names_[i].c_str(), data, static_cast<std::size_t>(input_sizes_[i]),
                               {1, input_sizes_[i]}});
         }
-        return t1_onnx::Run<kJoints>(*session_, inputs, output_name_);
+        t1_onnx::RunInto(*session_, inputs, output_name_, actions);
     }
 
     void LoadJointParameters(const YAML::Node& cfg) {
-        motor_ids_ = t1_config::ReadArray<int, kJoints>(cfg["joint_ids_map"]);
-        t1_joints::ValidatePermutation(motor_ids_);
-        default_pos_ = t1_config::ReadArray<float, kJoints>(cfg["default_joint_pos"]);
+        motor_ids_ = t1_config::ReadVector<int>(cfg["joint_ids_map"]);
+        t1_joints::ValidateMotorSubset(motor_ids_);
+        policy_joints_ = static_cast<int>(motor_ids_.size());
+        frame_size_ = 9 + 3 * policy_joints_;
+        observation_size_ = frame_size_ * kHistory;
+        default_pos_ = t1_config::ReadVector<float>(cfg["default_joint_pos"]);
+        if (static_cast<int>(default_pos_.size()) != policy_joints_)
+            throw std::runtime_error("default_joint_pos length must match joint_ids_map length");
+        default_dds_ = t1_joints::ToMotorOrder(default_pos_, motor_ids_);
         kp = t1_config::ReadArray<float, kJoints>(cfg["stiffness"]);
         kd = t1_config::ReadArray<float, kJoints>(cfg["damping"]);
         for (int i = 0; i < kJoints; ++i)
@@ -203,19 +219,23 @@ private:
 
     void LoadActionParameters(const YAML::Node& cfg) {
         const auto action = cfg["actions"]["JointPositionAction"];
-        action_scale_ = t1_config::ReadArray<float, kJoints>(action["scale"]);
-        action_offset_ = t1_config::ReadArray<float, kJoints>(action["offset"]);
+        action_scale_ = t1_config::ReadVector<float>(action["scale"]);
+        action_offset_ = t1_config::ReadVector<float>(action["offset"]);
+        if (static_cast<int>(action_scale_.size()) != policy_joints_ ||
+            static_cast<int>(action_offset_.size()) != policy_joints_)
+            throw std::runtime_error("Action scale/offset length must match joint_ids_map length");
         if (!action["joint_ids"].IsNull())
-            throw std::runtime_error("This interface requires full-joint actions");
+            throw std::runtime_error("This interface requires full-policy-joint actions");
         raw_clip_ = action["raw_clip"].as<float>(std::numeric_limits<float>::max());
         clip_action_feedback_ = action["clip_action_feedback"].as<bool>(false);
         if (!std::isfinite(raw_clip_) || raw_clip_ <= 0)
             throw std::runtime_error("Invalid raw action clip");
-        for (int i = 0; i < kJoints; ++i) {
-            target_clip_[i] = {-std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-            if (!action["clip"].IsNull()) {
-                if (!action["clip"].IsSequence() || action["clip"].size() != kJoints)
-                    throw std::runtime_error("Expected 23 joint target clip bounds");
+        target_clip_.assign(policy_joints_,
+                            {-std::numeric_limits<float>::max(), std::numeric_limits<float>::max()});
+        if (!action["clip"].IsNull()) {
+            if (!action["clip"].IsSequence() || static_cast<int>(action["clip"].size()) != policy_joints_)
+                throw std::runtime_error("Expected " + std::to_string(policy_joints_) + " joint target clip bounds");
+            for (int i = 0; i < policy_joints_; ++i) {
                 target_clip_[i] = t1_config::ReadArray<float, 2>(action["clip"][i]);
                 if (target_clip_[i][0] > target_clip_[i][1])
                     throw std::runtime_error("Reversed joint target clip bounds");
@@ -231,8 +251,10 @@ private:
         const auto observations = cfg["observations"];
         const std::array<const char*, 6> names{"base_ang_vel", "projected_gravity",
             "velocity_commands", "joint_pos_rel", "joint_vel_rel", "last_action"};
-        const std::array<int, 6> sizes{3, 3, 3, kJoints, kJoints, kJoints};
+        const std::array<int, 6> sizes{3, 3, 3, policy_joints_, policy_joints_, policy_joints_};
         if (observations.size() != names.size()) throw std::runtime_error("Unexpected observation terms");
+        obs_scale_.assign(frame_size_, 1.0f);
+        obs_clip_.assign(frame_size_, {-std::numeric_limits<float>::max(), std::numeric_limits<float>::max()});
         int term = 0, index = 0;
         for (const auto& entry : observations) {
             if (entry.first.as<std::string>() != names[term])
@@ -240,7 +262,7 @@ private:
             const auto node = entry.second;
             if (node["history_length"].as<int>() != kHistory ||
                 !node["scale"].IsSequence() || node["scale"].size() != std::size_t(sizes[term]))
-                throw std::runtime_error("Expected five-frame observations");
+                throw std::runtime_error("Expected five-frame observations matching policy joint count");
             Bounds clip{-std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
             if (!node["clip"].IsNull()) clip = t1_config::ReadArray<float, 2>(node["clip"]);
             if (clip[0] > clip[1]) throw std::runtime_error("Reversed observation clip bounds");
@@ -275,9 +297,10 @@ private:
         for (std::size_t i = 0; i < count; ++i) {
             const auto shape = t1_onnx::TensorShape(*session_, true, i);
             if (shape.size() != 2 || shape[0] != 1 ||
-                (shape[1] != kFrame && shape[1] != kObservation))
-                throw std::runtime_error("Expected float32 inputs [1,78] and/or [1,390]");
-            const bool frame = shape[1] == kFrame;
+                (shape[1] != frame_size_ && shape[1] != observation_size_))
+                throw std::runtime_error("Expected float32 inputs [1," + std::to_string(frame_size_) +
+                                         "] and/or [1," + std::to_string(observation_size_) + "]");
+            const bool frame = shape[1] == frame_size_;
             if ((frame && has_frame) || (!frame && has_history))
                 throw std::runtime_error("Duplicate policy input shape");
             has_frame = has_frame || frame;
@@ -287,9 +310,22 @@ private:
         }
         if (!has_history || (count == 2 && !has_frame))
             throw std::runtime_error("Policy requires a history input");
-        if (t1_onnx::TensorShape(*session_, false, 0) != std::vector<int64_t>({1, kJoints}))
-            throw std::runtime_error("Expected float32 output [1,23]");
+        if (t1_onnx::TensorShape(*session_, false, 0) != std::vector<int64_t>({1, policy_joints_}))
+            throw std::runtime_error("Expected float32 output [1," + std::to_string(policy_joints_) + "]");
         output_name_ = t1_onnx::TensorName(*session_, false, 0);
+        interface_desc_ = count == 2
+            ? "float32 [1," + std::to_string(frame_size_) + "] + [1," + std::to_string(observation_size_) +
+              "] -> [1," + std::to_string(policy_joints_) + "]"
+            : "float32 [1," + std::to_string(observation_size_) + "] -> [1," +
+              std::to_string(policy_joints_) + "]";
+    }
+
+    void AllocateBuffers() {
+        current_frame_.assign(frame_size_, 0.0f);
+        for (auto& slot : history_) slot.assign(frame_size_, 0.0f);
+        observation_.assign(observation_size_, 0.0f);
+        action_output_.assign(policy_joints_, 0.0f);
+        last_action_.assign(policy_joints_, 0.0f);
     }
 
     Ort::Env env_;
@@ -297,23 +333,31 @@ private:
     std::vector<std::string> input_names_;
     std::vector<int64_t> input_sizes_;
     std::string output_name_;
+    std::string interface_desc_;
 
-    std::array<int, kJoints> motor_ids_{};
-    Joints default_pos_{};
-    Joints action_scale_{};
-    Joints action_offset_{};
-    std::array<Bounds, kJoints> target_clip_{};
+    int policy_joints_ = 0;
+    int frame_size_ = 0;
+    int observation_size_ = 0;
+
+    std::vector<int> motor_ids_;
+    std::vector<float> default_pos_;
+    Joints default_dds_{};
+    std::vector<float> action_scale_;
+    std::vector<float> action_offset_;
+    std::vector<Bounds> target_clip_;
     float raw_clip_ = std::numeric_limits<float>::max();
     bool clip_action_feedback_ = false;
 
-    Frame obs_scale_{};
-    std::array<Bounds, kFrame> obs_clip_{};
+    Frame obs_scale_;
+    std::vector<Bounds> obs_clip_;
     std::array<Bounds, 3> velocity_limits_{};
     bool time_major_history_ = false;
 
-    Frame current_frame_{};
-    std::array<Frame, kHistory> history_{};
-    Joints last_action_{};
+    Frame current_frame_;
+    std::array<Frame, kHistory> history_;
+    Observation observation_;
+    std::vector<float> action_output_;
+    std::vector<float> last_action_;
     bool history_ready_ = false;
 };
 }  // namespace t1_policy

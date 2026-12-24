@@ -29,6 +29,16 @@ template<std::size_t N> void ValidatePermutation(const std::array<int, N>& ids) 
         seen[id] = true;
     }
 }
+inline void ValidateMotorSubset(const std::vector<int>& ids) {
+    if (ids.empty() || ids.size() > kJointCount)
+        throw std::runtime_error("Joint mapping must contain 1 to " + std::to_string(kJointCount) + " motor indices");
+    std::array<bool, kJointCount> seen{};
+    for (int id : ids) {
+        if (id < 0 || id >= static_cast<int>(kJointCount) || seen[id])
+            throw std::runtime_error("Joint mapping must contain unique motor indices");
+        seen[id] = true;
+    }
+}
 inline std::array<int, kJointCount> FromNames(const std::vector<std::string>& names) {
     if (names.size() != kDdsNames.size())
         throw std::runtime_error("Expected 23 Booster T1 policy joints");
@@ -47,6 +57,14 @@ std::array<T, N> ToMotorOrder(const std::array<T, N>& values, const std::array<i
     std::array<T, N> result{};
     for (std::size_t i = 0; i < N; ++i) result[ids[i]] = values[i];
     return result;
+}
+template<class T>
+std::array<T, kJointCount> ToMotorOrder(const std::vector<T>& values, const std::vector<int>& ids,
+                                        std::array<T, kJointCount> defaults = {}) {
+    if (values.size() != ids.size())
+        throw std::runtime_error("Joint values length must match joint_ids_map length");
+    for (std::size_t i = 0; i < ids.size(); ++i) defaults[ids[i]] = values[i];
+    return defaults;
 }
 template<class T, std::size_t N>
 std::array<T, N> ToMotorOrder(const std::array<T, N>& values, const std::array<int, N>& ids,

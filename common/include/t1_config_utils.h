@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
+#include <vector>
 #include <yaml-cpp/yaml.h>
 
 namespace t1_config {
@@ -14,6 +15,19 @@ std::array<T, N> ReadArray(const YAML::Node& node) {
         throw std::runtime_error("Invalid configuration array length; expected " + std::to_string(N));
     std::array<T, N> values{};
     for (std::size_t i = 0; i < N; ++i) {
+        values[i] = node[i].as<T>();
+        if (!std::isfinite(static_cast<double>(values[i])))
+            throw std::runtime_error("Non-finite configuration array value");
+    }
+    return values;
+}
+
+template<class T>
+std::vector<T> ReadVector(const YAML::Node& node) {
+    if (!node.IsSequence() || node.size() == 0)
+        throw std::runtime_error("Invalid configuration array; expected non-empty sequence");
+    std::vector<T> values(node.size());
+    for (std::size_t i = 0; i < node.size(); ++i) {
         values[i] = node[i].as<T>();
         if (!std::isfinite(static_cast<double>(values[i])))
             throw std::runtime_error("Non-finite configuration array value");

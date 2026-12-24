@@ -60,15 +60,14 @@ ResetConfig LoadConfig(const std::string& path) {
     const auto root = YAML::LoadFile(path);
     ResetConfig config;
     config.reset_seconds = t1_config::ReadResetSeconds(root);
-    const auto ids = t1_config::ReadArray<int, kJointCount>(root["joint_ids_map"]);
-    const auto positions = t1_config::ReadArray<float, kJointCount>(root["default_joint_pos"]);
+    const auto ids = t1_config::ReadVector<int>(root["joint_ids_map"]);
+    const auto positions = t1_config::ReadVector<float>(root["default_joint_pos"]);
     config.kp = t1_config::ReadArray<float, kJointCount>(root["stiffness"]);
     config.kd = t1_config::ReadArray<float, kJointCount>(root["damping"]);
-    t1_joints::ValidatePermutation(ids);
+    t1_joints::ValidateMotorSubset(ids);
     config.default_pos = t1_joints::ToMotorOrder(positions, ids);
     for (std::size_t i = 0; i < kJointCount; ++i) {
-        const float q = positions[i];
-        if (!std::isfinite(q) || !std::isfinite(config.kp[i]) ||
+        if (!std::isfinite(config.default_pos[i]) || !std::isfinite(config.kp[i]) ||
             !std::isfinite(config.kd[i]) || config.kp[i] < 0 || config.kd[i] < 0)
             throw std::runtime_error("Invalid default position or PD gains in locomotion JSON");
     }
