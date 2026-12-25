@@ -19,7 +19,7 @@ download() {
         if [[ -n "$mirror" ]]; then
             candidates=("${mirror%/}/$url")
         else
-            candidates=("https://gh-proxy.org/$url" "https://ghproxy.net/$url")
+            candidates=("https://gh-proxy.org/$url" "https://ghproxy.net/$url" "$url")
             if [[ -n "$mirror_url" ]]; then
                 candidates=("$mirror_url" "${candidates[@]}")
             fi
@@ -67,7 +67,7 @@ online_native() {
             mkdir -p "$destination"
             tar -xzf "$cache/downloads/cpython.tar.gz" -C "$destination"
             ;;
-        booster-robotics-sdk-arm64.tar.gz)
+        booster-robotics-sdk-arm64.tar.gz|booster-robotics-sdk-x86_64.tar.gz)
             source_tree booster-robotics-sdk 'https://github.com/BoosterRobotics/booster_robotics_sdk/archive/refs/heads/main.tar.gz'
             mkdir -p "$destination"
             cp -a "$deps/sources/booster-robotics-sdk/." "$destination/"
@@ -78,6 +78,14 @@ online_native() {
                 "$cache/downloads/onnxruntime.tgz" \
                 "https://hf-mirror.com/csukuangfj/onnxruntime-libs/resolve/b83286b3dcbeab2f42e646ad29b3edffa1cfe5b5/$asset" \
                 'c1dcd8ab29e8d227d886b6ee415c08aea893956acf98f0758a42a84f27c02851' || return
+            mkdir -p "$destination"
+            tar -xzf "$cache/downloads/onnxruntime.tgz" -C "$destination" --strip-components=1
+            ;;
+        onnxruntime-1.18.1-x86_64.tar.gz)
+            local asset='onnxruntime-linux-x64-1.18.1.tgz'
+            download "https://github.com/microsoft/onnxruntime/releases/download/v1.18.1/$asset" \
+                "$cache/downloads/onnxruntime.tgz" \
+                "https://registry.npmmirror.com/-/binary/onnxruntime/v1.18.1/$asset" || return
             mkdir -p "$destination"
             tar -xzf "$cache/downloads/onnxruntime.tgz" -C "$destination" --strip-components=1
             ;;

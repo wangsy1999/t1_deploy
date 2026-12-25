@@ -40,6 +40,7 @@ if(BOOSTER_SDK_ARCH MATCHES "^(AMD64|amd64)$")
 endif()
 
 set(BOOSTER_SDK_DIR "$ENV{BOOSTER_SDK_DIR}" CACHE PATH "Path to booster_robotics_sdk root or install prefix")
+set(BOOSTER_SDK_ROOT "")
 set(BOOSTER_SDK_INCLUDE "")
 set(BOOSTER_SDK_LIBRARY "")
 set(_booster_candidates)
@@ -54,10 +55,12 @@ foreach(_cand IN LISTS _booster_candidates)
     if(NOT BOOSTER_SDK_LIBRARY)
         if(EXISTS "${_cand}/include/booster/robot/channel/channel_factory.hpp" AND
            EXISTS "${_cand}/lib/${BOOSTER_SDK_ARCH}/libbooster_robotics_sdk.a")
+            set(BOOSTER_SDK_ROOT "${_cand}")
             set(BOOSTER_SDK_INCLUDE "${_cand}/include")
             set(BOOSTER_SDK_LIBRARY "${_cand}/lib/${BOOSTER_SDK_ARCH}/libbooster_robotics_sdk.a")
         elseif(EXISTS "${_cand}/include/booster/robot/channel/channel_factory.hpp" AND
                EXISTS "${_cand}/lib/libbooster_robotics_sdk.a")
+            set(BOOSTER_SDK_ROOT "${_cand}")
             set(BOOSTER_SDK_INCLUDE "${_cand}/include")
             set(BOOSTER_SDK_LIBRARY "${_cand}/lib/libbooster_robotics_sdk.a")
         endif()
@@ -78,9 +81,78 @@ if(NOT ORT_INCLUDE OR NOT ORT_LIBRARY)
     message(FATAL_ERROR "ONNXRUNTIME_ROOT must contain include/onnxruntime_cxx_api.h and lib/libonnxruntime.so")
 endif()
 
+# booster_robotics_sdk static library depends on eProsima FastDDS (fastrtps) and FastCDR.
+# Prefer booster_robotics_sdk's third_party and /usr/local before system/ROS2 paths so we
+# match the FastCDR v2 ABI used to build libbooster_robotics_sdk.a.
+set(_booster_dds_prefixes "${BOOSTER_SDK_ROOT}/third_party" "/usr/local")
+set(_booster_dds_lib_dirs
+    "${BOOSTER_SDK_ROOT}/third_party/lib/${BOOSTER_SDK_ARCH}"
+    "${BOOSTER_SDK_ROOT}/third_party/lib"
+    "/usr/local/lib")
+
+find_package(fastcdr CONFIG QUIET PATHS ${_booster_dds_prefixes} NO_DEFAULT_PATH)
+find_package(fastrtps CONFIG QUIET PATHS ${_booster_dds_prefixes} NO_DEFAULT_PATH)
+
+if(TARGET fastrtps)
+    set(BOOSTER_FASTRTPS_TARGET fastrtps)
+else()
+    find_library(BOOSTER_FASTRTPS_LIBRARY
+        NAMES fastrtps fastdds
+        PATHS ${_booster_dds_lib_dirs}
+        NO_DEFAULT_PATH)
+    if(NOT BOOSTER_FASTRTPS_LIBRARY)
+        find_package(fastrtps CONFIG QUIET)
+        if(TARGET fastrtps)
+            set(BOOSTER_FASTRTPS_TARGET fastrtps)
+        else()
+            find_library(BOOSTER_FASTRTPS_LIBRARY NAMES fastrtps fastdds)
+        endif()
+    endif()
+    if(NOT BOOSTER_FASTRTPS_TARGET AND BOOSTER_FASTRTPS_LIBRARY)
+        set(BOOSTER_FASTRTPS_TARGET "${BOOSTER_FASTRTPS_LIBRARY}")
+    endif()
+endif()
+if(NOT BOOSTER_FASTRTPS_TARGET)
+    message(FATAL_ERROR "libfastrtps not found. Install FastDDS (e.g. run booster_robotics_sdk/install.sh).")
+endif()
+
+if(TARGET fastcdr)
+    set(BOOSTER_FASTCDR_TARGET fastcdr)
+else()
+    find_library(BOOSTER_FASTCDR_LIBRARY
+        NAMES fastcdr
+        PATHS ${_booster_dds_lib_dirs}
+        NO_DEFAULT_PATH)
+    if(NOT BOOSTER_FASTCDR_LIBRARY)
+        find_package(fastcdr CONFIG QUIET)
+        if(TARGET fastcdr)
+            set(BOOSTER_FASTCDR_TARGET fastcdr)
+        else()
+            find_library(BOOSTER_FASTCDR_LIBRARY NAMES fastcdr)
+        endif()
+    endif()
+    if(NOT BOOSTER_FASTCDR_TARGET AND BOOSTER_FASTCDR_LIBRARY)
+        set(BOOSTER_FASTCDR_TARGET "${BOOSTER_FASTCDR_LIBRARY}")
+    endif()
+endif()
+if(NOT BOOSTER_FASTCDR_TARGET)
+    message(FATAL_ERROR "libfastcdr not found. Install FastCDR (e.g. run booster_robotics_sdk/install.sh).")
+endif()
+message(STATUS "Using FastRTPS: ${BOOSTER_FASTRTPS_TARGET}")
+message(STATUS "Using FastCDR: ${BOOSTER_FASTCDR_TARGET}")
+
 add_library(booster_sdk INTERFACE)
 target_include_directories(booster_sdk INTERFACE "${BOOSTER_SDK_INCLUDE}")
-target_link_libraries(booster_sdk INTERFACE "${BOOSTER_SDK_LIBRARY}" Threads::Threads ${CMAKE_DL_LIBS} rt)
+if(EXISTS "${BOOSTER_SDK_ROOT}/third_party/include")
+    target_include_directories(booster_sdk INTERFACE "${BOOSTER_SDK_ROOT}/third_party/include")
+endif()
+target_link_libraries(booster_sdk INTERFACE
+    "${BOOSTER_SDK_LIBRARY}"
+    ${BOOSTER_FASTRTPS_TARGET}
+    ${BOOSTER_FASTCDR_TARGET}
+    Threads::Threads
+    ${CMAKE_DL_LIBS}
+    rt)
 
 # Native camera support is detected automatically. Robot builds require it;
 # workstations without the SDK can still run simulation and offline policy checks.
@@ -131,6 +203,9 @@ add_executable(t1_monitor_bridge
     "${REPOSITORY_ROOT}/apps/monitor/src/monitor_bridge.cpp")
 target_include_directories(t1_monitor_bridge PRIVATE "${COMMON_INCLUDE}")
 target_link_libraries(t1_monitor_bridge PRIVATE booster_sdk)
+set_target_properties(t1_monitor_bridge PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../lib"
+    INSTALL_RPATH_USE_LINK_PATH TRUE)
 install(TARGETS t1_monitor_bridge RUNTIME DESTINATION bin)
 
 install(FILES "${REPOSITORY_ROOT}/fastdds_profile.xml" DESTINATION .)
