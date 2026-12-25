@@ -35,13 +35,13 @@ In this repository it lives in `apps/monitor/joint_monitor.py` and
 relocatable source/install launcher. Python SDK and CycloneDDS are external dependencies.
 
 Model: `apps/dwaq/models/policy.onnx`
-SHA256: `e0c62db6c5c1133b45e669720793c3d41e8453b799ce0a21860239606a487b82`
+SHA256: `c8857108cbc07185a003bf987ebe76473910340f4096f19e78c86e45e763413d`
 
 Configuration: `apps/dwaq/config/t1_locomotion.json`
 Original SHA256: `09f7c133dc5e043aed7572d545e51f12dadf59cd11bcafa338e452c890db0c59`
-Current SHA256: `8b50ebd6e11538fadd5b65eddc07a4e2b257ddb9f90f900025cf0d71af4820fd`
+Current SHA256: `a878b274aebeb86bc067f2d241be50a06e9d255ac80f7553af9e7cdc63c5b4e7`
 The current model is copied from
-`/home/wsy/rl/lab3/logs/rsl_rl/t1_dwaq/2026-12-23_20-48-14/exported/policy.onnx`
+`/home/wsy/rl/lab3/logs/rsl_rl/t1_dwaq/2026-12-25_09-09-50/exported/policy.onnx`
 (task `Booster-T1-21dof-DreamWaQ`, 21-DOF fixed-head policy with `[1,72] + [1,360] -> [1,21]`).
 Deployment parameters are aligned with this run's `params/env.yaml` and `params/agent.yaml`:
 five whole observation frames ordered oldest to newest (`history_order: time`),
